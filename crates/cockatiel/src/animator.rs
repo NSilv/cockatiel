@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use bevy_log::info;
 use hashbrown::HashMap;
 use if_chain::if_chain;
+use serde::{Deserialize, Serialize};
 use std::{ops::Range, time::Duration};
 #[derive(Default)]
 pub struct AnimatorPlugin<Tag: AnimatorTag> {
@@ -27,7 +28,7 @@ impl<Tag: AnimatorTag> Plugin for AnimatorPlugin<Tag> {
         )
           .chain(),
       )
-      .add_event::<AnimationEvent<Tag::Event>>();
+      .add_message::<AnimationEvent<Tag::Event>>();
   }
 }
 
@@ -120,9 +121,9 @@ impl<E: AnimationEventPayload> Animation<E> {
     }
   }
 
-  pub fn flip_x(&self, direction: Option<&LookDirection>) -> bool {
+  pub fn flip_x(&self, direction: &LookDirection) -> bool {
     match (self, direction) {
-      (Animation::BiDirectional { up: _, down: _ }, Some(direction)) => match direction {
+      (Animation::BiDirectional { up: _, down: _ }, direction) => match direction {
         LookDirection::UpRight | LookDirection::DownRight => false,
         LookDirection::DownLeft | LookDirection::UpLeft => true,
       },
@@ -356,7 +357,7 @@ pub trait AnimatorTag: 'static + Send + Sync {
   }
 }
 
-#[derive(Event)]
+#[derive(Message)]
 pub struct AnimationEvent<E: AnimationEventPayload> {
   pub entity: Entity,
   pub event: E,
@@ -525,12 +526,16 @@ pub fn execute_animations<Tag: AnimatorTag, Anim: Animatable>(
     &mut Anim,
     Option<&LookDirection>,
   )>,
-  mut event_writer: EventWriter<AnimationEvent<Tag::Event>>,
+  mut event_writer: MessageWriter<AnimationEvent<Tag::Event>>,
 ) {
   for (entity, mut animator, mut animatable, look_dir) in &mut query {
     // Rotate the sprite based on look direction
-    if let Some(animation) = animator.get_animation() {
-      animatable.set_flip_x(animation.flip_x(look_dir));
+    if_chain! {
+        if let Some(animation) = animator.get_animation();
+        if let Some(look_dir) = look_dir;
+        then {
+        animatable.set_flip_x(animation.flip_x(look_dir));
+      }
     }
 
     if let Some(atlas) = animatable.get_texture_atlas_mut() {
@@ -620,8 +625,9 @@ pub fn sync_animations<Tag: AnimatorTag, Anim: Animatable>(
       if let Some(animation) = target.animations.get(current_state);
       if let Some(frame_data) = animation.get(look_dir);
       if let Some(frame) = frame_data.frames.get(source.frame_index);
+      if let Some(look_dir) = look_dir;
       then {
-        animatable.set_flip_x( animation.flip_x(look_dir));
+        animatable.set_flip_x(animation.flip_x(look_dir));
         if let Some(atlas) = animatable.get_texture_atlas_mut() {
             atlas.index = frame.index;
         }
@@ -630,7 +636,7 @@ pub fn sync_animations<Tag: AnimatorTag, Anim: Animatable>(
   }
 }
 
-#[derive(Component, Default, Reflect, Debug)]
+#[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq, Reflect, Default)]
 pub enum LookDirection {
   UpRight,
   #[default]
